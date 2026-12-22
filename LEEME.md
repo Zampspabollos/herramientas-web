@@ -10,13 +10,8 @@ Web de utilidades. Todo se procesa en el navegador: no usa IA y los archivos no 
 En la consola del nodo, como root:
 
     mkdir -p /root/herramientas-web
-    curl -fL https://github.com/Zampspabollos/herramientas-web/archive/refs/heads/main.tar.gz | tar -xz --strip-components=1 -C /root/herramientas-web
+    curl -fL https://codeload.github.com/Zampspabollos/herramientas-web/tar.gz/refs/heads/main | tar -xz --strip-components=1 -C /root/herramientas-web
     bash /root/herramientas-web/despliegue/proxmox.sh
-
-Si el repositorio es privado, la descarga necesita un token de GitHub con permiso de lectura (Contents) sobre este repositorio:
-
-    read -rsp 'Token: ' T; echo
-    curl -fL -H "Authorization: Bearer $T" https://api.github.com/repos/Zampspabollos/herramientas-web/tarball/main | tar -xz --strip-components=1 -C /root/herramientas-web
 
 Con IP fija: `IP=192.168.1.50/24 GW=192.168.1.1 bash .../proxmox.sh`. Más opciones al principio del script.
 
