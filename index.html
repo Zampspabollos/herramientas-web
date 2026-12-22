@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- La página no puede hacer ninguna conexión: tus ficheros no salen del navegador -->
+<meta http-equiv="Content-Security-Policy" content="connect-src 'none'; form-action 'none'; object-src 'none'; base-uri 'none'">
+<title>Herramientas</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='3' fill='%230f6b4f'/><path d='M4 5h8M4 8h8M4 11h5' stroke='white' stroke-width='1.6'/></svg>">
+<link rel="stylesheet" href="css/estilos.css">
+</head>
+<body>
+<nav aria-label="Herramientas">
+  <strong>Herramientas</strong>
+  <div id="menu"></div>
+  <p>Todo se procesa en tu navegador. Tus archivos no se envían a ningún servidor.</p>
+</nav>
+<main id="main"></main>
+<div id="aviso" role="status" aria-live="polite"></div>
+<script src="lib/zip.min.js"></script>
+<script src="js/perfiles.js"></script>
+<script src="js/motor.js"></script>
+<script src="js/comun.js"></script>
+<script src="js/conversiones.js"></script>
+<script src="js/imagenes.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+Firewall Policy
+Exported 2024-05-01
+#,ID,Name,From,To,Source,Destination,Schedule,Service,Action,NAT,Security Profiles,Log,Status,Comments,UUID
+1,12,Salida Internet,lan,wan1,"LAN_Oficina, LAN_WiFi",all,always,"HTTP, HTTPS",ACCEPT,Enabled,"av-default, ips-default",All,Enabled,Navegación general,aaa-1
+2,7,Antigua VPN,ssl.root,lan,Grupo_VPN,SRV_Ficheros,always,SMB,ACCEPT,Disabled,,UTM,Disabled,Pendiente de borrar,aaa-2
+3,0,Implicit Deny,any,any,all,all,always,ALL,DENY,,,Disabled,Enabled,,aaa-3

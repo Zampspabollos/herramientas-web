@@ -1,0 +1,3 @@
+Id,Time,Blade,Action,Type,Interface,Interface Direction,Origin,Source,Source Port,Source User Name,Destination,Destination Port,IP Protocol,Service,Access Rule Number,Access Rule Name,Description,Marker,Client Inbound Packets,Client Outbound Packets
+a1,2024-05-01T10:12:33Z,Firewall,Accept,Connection,eth1,inbound,CP-GW1,10.1.0.5,51515,Ana Ruiz (aruiz),8.8.8.8,443,6,https (TCP/443),3,Navegacion,https Traffic Accepted from 10.1.0.5 to 8.8.8.8,m1,120,1840
+a2,2024-05-01T10:12:40Z,Firewall,Drop,Connection,eth0,inbound,CP-GW1,185.1.2.3,4444,,10.1.0.20,3389,6,Remote_Desktop_Protocol (TCP/3389),25,Cleanup rule,Dropped,m2,,

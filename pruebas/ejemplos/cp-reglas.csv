@@ -1,0 +1,6 @@
+No.,Type,Name,Source,Destination,VPN,Services & Applications,Content,Action,Track,Install On,Time,Comments
+,Section,Acceso a servidores,,,,,,,,,,
+1.9,Rule,Web interna,LAN_Oficina;LAN_VPN,SRV_Web,Any,http;https,Any,Accept,Log,Policy Targets,Any,Acceso a la intranet
+1.10,Rule,RDP admins,Admins,SRV_Windows,Any,Remote_Desktop_Protocol,Any,Accept,Log,CP-GW1,Any,
+,Section,Limpieza,,,,,,,,,,
+2,Rule,Cleanup rule,Any,Any,Any,Any,Any,Drop,Log,Policy Targets,Any,
