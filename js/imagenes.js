@@ -23,13 +23,15 @@
       return [n, file];
     });
   }
+  // Sin nombre escrito, el ZIP se llama como la (primera) imagen
+  const porDefecto = () => (items.length && nombreFichero(items[0].name.replace(/(.)\.[^.]+$/, '$1'), 'zip')) || 'imagenes.zip';
+
   async function create(e) {
     e.preventDefault();
-    const name = nombreFichero(form.name, 'zip');
+    const name = nombreFichero(form.name, 'zip') || porDefecto();
     const fail = (t, f) => { msg.hidden = false; msg.textContent = t; if (f) root.querySelector(f).focus(); };
     msg.hidden = true;
     if (!items.length) return fail('Añade al menos una imagen.');
-    if (!name) return fail('Escribe un nombre para el ZIP.', '#zname');
     if (!form.pass) return fail('Escribe una contraseña.', '#zpass');
     // eslint-disable-next-line no-control-regex
     if (form.mode === 'zc' && /[^\x20-\x7e]/.test(form.pass)) return fail('Con el cifrado compatible, usa una contraseña sin tildes, ñ ni símbolos especiales: algunos programas no la reconocerían.', '#zpass');
@@ -51,6 +53,7 @@
       h('div', { class: 'pic' }, h('img', { src: it.url, alt: '', onerror: (e) => e.target.replaceWith('Sin vista previa') })),
       h('div', { class: 'cap', title: it.name }, it.name), h('small', {}, tamano(it.file.size)),
       h('button', { class: 'icon', type: 'button', title: 'Quitar', 'aria-label': `Quitar ${it.name}`, disabled: form.busy, onclick: () => remove(it) }, '✕'))));
+    root.querySelector('#zname').placeholder = items.length ? porDefecto().slice(0, -4) : '';
     clear.hidden = !items.length;
     clear.firstChild.textContent = `${items.length} ${items.length === 1 ? 'imagen' : 'imágenes'} · ${tamano(items.reduce((a, i) => a + i.file.size, 0))}`;
     go.disabled = form.busy; go.textContent = form.busy ? 'Comprimiendo…' : 'Crear ZIP';
@@ -69,7 +72,8 @@
     clear = h('div', { class: 'head' }, h('span', { class: 'mute' }, ''), h('button', { class: 'link', type: 'button', onclick: () => { if (!form.busy) { items.forEach((i) => URL.revokeObjectURL(i.url)); items = []; draw(); } } }, 'Quitar todas'));
     root = h('form', { class: 'stack', noValidate: true, onsubmit: create }, zone, clear, list,
       h('div', { class: 'form' },
-        h('label', { class: 'field' }, 'Nombre del ZIP', h('span', { class: 'suffix' }, h('input', { type: 'text', id: 'zname', value: form.name, autocomplete: 'off', oninput: (e) => { form.name = e.target.value; } }), h('span', { class: 'mute' }, '.zip'))),
+        h('label', { class: 'field' }, 'Nombre del ZIP', h('span', { class: 'suffix' }, h('input', { type: 'text', id: 'zname', value: form.name, autocomplete: 'off', oninput: (e) => { form.name = e.target.value; } }), h('span', { class: 'mute' }, '.zip')),
+          h('small', {}, 'Opcional: si lo dejas vacío, se usa el nombre de la imagen (la primera, si hay varias).')),
         h('div', { class: 'field' }, h('label', { class: 'field', htmlFor: 'zpass' }, 'Contraseña'), h('span', { class: 'suffix' }, pass, eye), h('small', {}, 'Guárdala: si la pierdes, no se puede recuperar.')),
         h('fieldset', {}, h('legend', {}, 'Cifrado'),
           opt('aes', 'Seguro (AES-256)', 'Se abre con 7-Zip o WinRAR.'),
