@@ -2,7 +2,7 @@
 
 Web de utilidades. Todo se procesa en el navegador: no usa IA y los archivos no se envían a ningún servidor.
 
-- **Conversiones CSV a Excel**: logs y reglas de Fortinet y Check Point. Una hoja por CSV.
+- **Conversiones CSV a Excel**: logs y reglas de Fortinet y Check Point. Una hoja por CSV; en «Todos juntos» se pueden mezclar los cuatro tipos en un mismo Excel.
 - **Comprimir imágenes**: ZIP con nombre y contraseña.
 
 ## Instalar en Proxmox (contenedor LXC)

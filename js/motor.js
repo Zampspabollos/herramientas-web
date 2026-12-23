@@ -138,7 +138,7 @@
         if (!best || s > best.s || (s === best.s && cols > best.cols)) best = { s, cols, delim, headerRow: i };
       });
     }
-    return best && { enc, kind: 'csv', delim: best.delim, headerRow: best.headerRow };
+    return best && { enc, score: best.s, kind: 'csv', delim: best.delim, headerRow: best.headerRow };
   }
 
   const wrapCsv = (row, index) => (k) => { // primer valor no vacío entre columnas con ese nombre
@@ -146,13 +146,27 @@
     return '';
   };
 
+  const encoding = (b) => (b[0] === 0xff && b[1] === 0xfe ? 'utf-16le' : b[0] === 0xfe && b[1] === 0xff ? 'utf-16be' : 'utf-8');
+
+  /** Tipo de fichero por sus columnas: { type, sure }. */
+  async function identify(file) {
+    const enc = encoding(new Uint8Array(await file.slice(0, 4).arrayBuffer()));
+    let best = { type: Object.keys(PERFILES)[0], n: 0 };
+    for (const type of Object.keys(PERFILES)) {
+      const fmt = await detect(file, PERFILES[type], enc);
+      if (fmt?.kind === 'kv') return { type: 'forti-logs', sure: true }; // clave=valor: solo lo usan los logs de Forti
+      if (fmt && fmt.score > best.n) best = { type, n: fmt.score };
+    }
+    return { type: best.type, sure: best.n >= 4 };
+  }
+
   /** Recorre el fichero entero una vez: formato, columnas, nº de filas y muestra. */
   async function analyze(file, perfilId, onProgress) {
     if (!file.size) throw new Error('El archivo está vacío.');
     const perfil = PERFILES[perfilId];
     const bom = new Uint8Array(await file.slice(0, 4).arrayBuffer());
     if (bom[0] === 0x50 && bom[1] === 0x4b) throw new Error('Es un Excel o un ZIP, no un CSV. Expórtalo como CSV.');
-    let enc = bom[0] === 0xff && bom[1] === 0xfe ? 'utf-16le' : bom[0] === 0xfe && bom[1] === 0xff ? 'utf-16be' : 'utf-8';
+    let enc = encoding(bom);
     for (;;) {
       const fmt = await detect(file, perfil, enc);
       if (!fmt) throw new Error('No se han encontrado datos en el archivo.');
@@ -191,12 +205,12 @@
       }, onProgress);
       return;
     }
-    let i = -1, index = null, header = '';
+    let i = -1, index = null, header = '', width = 0;
     await streamRows(file, fmt, (r) => {
       i++;
       if (i < fmt.headerRow) return;
       if (i === fmt.headerRow) {
-        index = new Map(); header = r.join('\u0001');
+        index = new Map(); header = r.join('\u0001'); width = r.length;
         r.forEach((h, j) => {
           if (!h.trim()) return;
           const n = norm(h);
@@ -205,6 +219,7 @@
         return;
       }
       if (isBlank(r) || r.join('\u0001') === header) return;
+      while (r.length < width) r.push(''); // filas recortadas, p. ej. títulos de sección
       cb(wrapCsv(r, index), r);
     }, onProgress);
   }
@@ -215,31 +230,54 @@
     return cols.map((c) => ({ ...c, keys: c.from.map(norm).filter((k) => hs.has(k)) })).filter((c) => c.keys.length);
   }
 
+  /** Todas las columnas pedidas, en su orden: las que el fichero no trae quedan vacías. */
+  function layout(cols, headers) {
+    const found = new Map(resolve(cols, headers).map((c) => [c.key, c]));
+    return found.size ? cols.map((c) => found.get(c.key) || { ...c, keys: [] }) : [];
+  }
+
   /* ---------- Valores ---------- */
 
   const PROTO = { 1: 'ICMP', 2: 'IGMP', 6: 'TCP', 17: 'UDP', 41: 'IPv6', 47: 'GRE', 50: 'ESP', 51: 'AH', 58: 'ICMPv6', 89: 'OSPF', 112: 'VRRP', 132: 'SCTP' };
   const GOOD = /^(accept|accepted|allow|allowed|permit|pass|passthrough|aceptar|permitir)$/i;
   const BAD = /^(deny|denied|drop|dropped|reject|rejected|block|blocked|prevent|denegar|bloquear)$/i;
   const DISABLED = /^(disabled?|off|false|no|deshabilitad[ao]|desactivad[ao])$/i;
-  const DT = /^(?:(\d{4})[-/](\d{1,2})[-/](\d{1,2}))?(?:[T ]?(\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?)?(Z)?$/;
+  const MONTHS = { jan: 1, ene: 1, feb: 2, mar: 3, apr: 4, abr: 4, may: 5, jun: 6, jul: 7, aug: 8, ago: 8, sep: 9, oct: 10, nov: 11, dec: 12, dic: 12 };
+  const CLOCK = /(?:^|T|,?\s+)(\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:\s?([ap])\.?m\.?)?(Z)?$/i;
 
+  // 2026-12-22 · 22/12/2026 (día/mes/año) · Dec 22, 2026 · 22 Dec 26 → [año, mes, día]
+  function ymd(d) {
+    let m;
+    if ((m = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/.exec(d))) return [+m[1], +m[2], +m[3]];
+    if ((m = /^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/.exec(d))) return [+m[3], +m[2], +m[1]];
+    if ((m = /^([a-z]{3})[a-z]*\.? (\d{1,2}),? (\d{4})$/i.exec(d))) return [+m[3], MONTHS[m[1].toLowerCase()], +m[2]];
+    if ((m = /^(\d{1,2}) ([a-z]{3})[a-z]*\.?,? (\d{4}|\d{2})$/i.exec(d))) return [+m[3] + (m[3].length === 2 ? 2000 : 0), MONTHS[m[2].toLowerCase()], +m[1]];
+    return null;
+  }
   function temporal(v) {
-    const m = DT.exec(v);
-    if (!m || (!m[1] && !m[4])) return null;
-    if (+m[4] > 23 || +m[5] > 59 || +m[6] > 59) return null;
+    const t = CLOCK.exec(v), day = (t ? v.slice(0, t.index) : v).trim();
+    if (!day && !t) return null;
     let n = 0;
-    if (m[1]) {
-      const ms = Date.UTC(+m[1], +m[2] - 1, +m[3]), d = new Date(ms);
-      if (d.getUTCMonth() !== +m[2] - 1 || d.getUTCDate() !== +m[3] || +m[1] < 1901) return null;
+    if (day) {
+      const [y, mo, d] = ymd(day) || [];
+      if (!y || !mo || y < 1901) return null;
+      const ms = Date.UTC(y, mo - 1, d), x = new Date(ms);
+      if (x.getUTCMonth() !== mo - 1 || x.getUTCDate() !== d) return null;
       n = ms / 864e5 + 25569;
     }
-    if (m[4]) n += (+m[4] * 3600 + +m[5] * 60 + +(m[6] || 0)) / 86400;
-    return { n: +n.toFixed(9), s: !m[4] ? 'date' : !m[1] ? 'time' : m[7] ? 'dtz' : 'dt' };
+    if (t) {
+      let hh = +t[1];
+      if (hh > 23 || +t[2] > 59 || +(t[3] || 0) > 59) return null;
+      if (t[4]) { if (hh < 1 || hh > 12) return null; hh = (hh % 12) + (/p/i.test(t[4]) ? 12 : 0); }
+      n += (hh * 3600 + +t[2] * 60 + +(t[3] || 0)) / 86400;
+    }
+    return { n: +n.toFixed(9), s: !t ? 'date' : !day ? 'time' : t[5] ? 'dtz' : t[3] ? 'dt' : 'dtm' }; // dtm: sin segundos
   }
+  const local = (v) => v.replace(/(:\d{2}(?:\.\d+)?)\s?[+-]\d{2}:?\d{2}$/, '$1'); // hora local del log, sin desfase
 
   // Separa la fecha o la hora de un valor que puede traer las dos
   function half(v, want) {
-    const t = temporal(v.replace(/(:\d{2}(?:\.\d+)?)\s?[+-]\d{2}:?\d{2}$/, '$1')); // hora local del log, sin desfase
+    const t = temporal(local(v));
     if (t) {
       const day = Math.floor(t.n), sec = Math.round((t.n - day) * 86400);
       if (want === 'date') return t.s === 'time' ? { v: '', s: 'text' } : { v, n: day, s: 'date' };
@@ -257,7 +295,7 @@
     switch (col.type) {
       case 'num': case 'bytes':
         return /^(0|[1-9]\d{0,14})$/.test(v) ? { v, n: +v, s: col.type } : { v, s: 'text' };
-      case 'time': { const t = temporal(v); return t ? { v, ...t } : { v, s: 'text' }; }
+      case 'time': { const t = temporal(local(v)); return t ? { v, ...t } : { v, s: 'text' }; }
       case 'date': case 'hour': return half(v, col.type);
       case 'port': {
         const p = /^\d{1,5}$/.test(v) ? v : (/\b(?:tcp|udp|sctp)[/_-](\d{1,5})\b/i.exec(v) || [])[1];
@@ -266,7 +304,7 @@
       case 'proto': return { v: PROTO[v] || v, s: 'text' };
       case 'action': return { v, s: GOOD.test(v) ? 'good' : BAD.test(v) ? 'bad' : 'text' };
       case 'list':
-        return { v: v.split(perfil.commaList ? /\s*[;,\n]\s*/ : /\s*[;\n]\s*/).filter(Boolean).join('\n'), s: 'text' };
+        return { v: v.split(perfil.commaList ? /\s*[;,\n]\s*/ : /\s*[;\n]\s*/).filter(Boolean).join(perfil.join || '\n'), s: 'text' };
       default: return { v, s: 'text' };
     }
   }
@@ -303,23 +341,28 @@
     return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.4 ? '#1a1a1a' : '#ffffff';
   };
 
-  const STYLES = ['none', 'header', 'text', 'num', 'bytes', 'date', 'time', 'dt', 'dtz', 'good', 'bad', 'off', 'section', 'timez'];
+  const STYLES = ['none', 'header', 'text', 'num', 'bytes', 'date', 'time', 'dt', 'dtz', 'good', 'bad', 'off', 'section', 'timez', 'dtm'];
   const SID = Object.fromEntries(STYLES.map((s, i) => [s, i]));
-  function stylesXml(color, wrap) {
+  const US = '[$-409]mmm d, yyyy h:mm'; // «Dec 22, 2026 1:02:21 PM», también en un Excel en español
+  // Un juego completo de estilos por tema (color de cabecera + ajuste de línea), uno detrás de otro
+  function stylesXml(themes) {
     const rgb = (h) => 'FF' + h.slice(1).toUpperCase();
     const font = (c, extra = '') => `<font>${extra}<sz val="10"/><color rgb="${rgb(c)}"/><name val="Calibri"/><family val="2"/></font>`;
     const fill = (c) => `<fill><patternFill patternType="solid"><fgColor rgb="${rgb(c)}"/><bgColor indexed="64"/></patternFill></fill>`;
     const side = (n) => `<${n} style="thin"><color rgb="FFD5DAD8"/></${n}>`;
-    const xf = (fmt, f, fi, b, h, w = wrap) => `<xf numFmtId="${fmt}" fontId="${f}" fillId="${fi}" borderId="${b}" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment ${h ? `horizontal="${h}" ` : ''}vertical="center"${w ? ' wrapText="1"' : ''}/></xf>`;
-    const xfs = [
-      '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>',
-      xf(0, 1, 2, 1, 'center', true), xf(49, 0, 0, 1, 'left'), xf(1, 0, 0, 1, 'center'), xf(3, 0, 0, 1, 'right'),
-      xf(164, 0, 0, 1, 'center'), xf(165, 0, 0, 1, 'center'), xf(166, 0, 0, 1, 'center'), xf(167, 0, 0, 1, 'center'),
-      xf(49, 2, 3, 1, 'center'), xf(49, 3, 4, 1, 'center'), xf(0, 5, 0, 1, 'left'), xf(49, 4, 5, 1, 'left', false), xf(168, 0, 0, 1, 'center'),
-    ];
-    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="5"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/><numFmt numFmtId="165" formatCode="hh:mm:ss"/><numFmt numFmtId="166" formatCode="dd/mm/yyyy hh:mm:ss"/><numFmt numFmtId="167" formatCode="dd/mm/yyyy hh:mm:ss&quot; UTC&quot;"/><numFmt numFmtId="168" formatCode="hh:mm:ss&quot; UTC&quot;"/></numFmts>`
-      + `<fonts count="6">${font('#1c2321')}${font(inkFor(color), '<b/>')}${font('#17603b', '<b/>')}${font('#a12622', '<b/>')}${font('#1c2321', '<b/>')}${font('#8a9390', '<i/><strike/>')}</fonts>`
-      + `<fills count="6"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>${fill(color)}${fill('#dff1e6')}${fill('#fae1df')}${fill('#e3e8e6')}</fills>`
+    const xf = (fmt, f, fi, b, h, w) => `<xf numFmtId="${fmt}" fontId="${f}" fillId="${fi}" borderId="${b}" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment ${h ? `horizontal="${h}" ` : ''}vertical="center"${w ? ' wrapText="1"' : ''}/></xf>`;
+    const xfs = themes.flatMap(({ wrap }, t) => {
+      const x = (fmt, f, fi, h, w = wrap) => xf(fmt, f, fi, 1, h, w);
+      return [
+        '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>',
+        x(0, t ? 5 + t : 1, t ? 5 + t : 2, 'center', true), x(49, 0, 0, 'left'), x(1, 0, 0, 'center'), x(3, 0, 0, 'right'),
+        x(164, 0, 0, 'center'), x(165, 0, 0, 'center'), x(166, 0, 0, 'center'), x(167, 0, 0, 'center'),
+        x(49, 2, 3, 'center'), x(49, 3, 4, 'center'), x(0, 5, 0, 'left'), x(49, 4, 5, 'left', false), x(168, 0, 0, 'center'), x(169, 0, 0, 'center'),
+      ];
+    });
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="6"><numFmt numFmtId="164" formatCode="yyyy\\-mm\\-dd"/><numFmt numFmtId="165" formatCode="hh:mm:ss"/><numFmt numFmtId="166" formatCode="${US}:ss AM/PM"/><numFmt numFmtId="167" formatCode="${US}:ss AM/PM&quot; UTC&quot;"/><numFmt numFmtId="168" formatCode="hh:mm:ss&quot; UTC&quot;"/><numFmt numFmtId="169" formatCode="${US} AM/PM"/></numFmts>`
+      + `<fonts count="${5 + themes.length}">${font('#1c2321')}${font(inkFor(themes[0].color), '<b/>')}${font('#17603b', '<b/>')}${font('#a12622', '<b/>')}${font('#1c2321', '<b/>')}${font('#8a9390', '<i/><strike/>')}${themes.slice(1).map((t) => font(inkFor(t.color), '<b/>')).join('')}</fonts>`
+      + `<fills count="${5 + themes.length}"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>${fill(themes[0].color)}${fill('#dff1e6')}${fill('#fae1df')}${fill('#e3e8e6')}${themes.slice(1).map((t) => fill(t.color)).join('')}</fills>`
       + `<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border>${side('left')}${side('right')}${side('top')}${side('bottom')}<diagonal/></border></borders>`
       + `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${xfs.length}">${xfs.join('')}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
   }
@@ -335,8 +378,8 @@
   }
 
   class Sheet {
-    constructor(name, cols, perfil) {
-      Object.assign(this, { name, cols, perfil, n: 0, buf: [], parts: [], letters: cols.map((_, i) => letter(i)) });
+    constructor(name, cols, perfil, theme) {
+      Object.assign(this, { name, cols, perfil, sid: theme * STYLES.length, n: 0, buf: [], parts: [], letters: cols.map((_, i) => letter(i)) });
       this.add({ kind: 'header', cells: cols.map((c) => ({ v: c.title, s: 'header' })) });
     }
     add(rec) {
@@ -344,7 +387,7 @@
       let x = '', lines = 1;
       for (let i = 0; i < this.cols.length; i++) {
         const c = rec.cells[i] || { v: '', s: rec.kind === 'section' ? 'section' : 'text' };
-        const ref = `<c r="${this.letters[i]}${r}" s="${SID[c.s]}"`;
+        const ref = `<c r="${this.letters[i]}${r}" s="${this.sid + SID[c.s]}"`;
         if (c.v === '') x += ref + '/>';
         else if (c.n !== undefined) x += `${ref}><v>${c.n}</v></c>`;
         else x += `${ref} t="inlineStr"><is><t xml:space="preserve">${esc(c.v.slice(0, MAX_CELL))}</t></is></c>`;
@@ -378,23 +421,26 @@
     return cols.map((c, i) => {
       let w = c.title.length + 5; // hueco para el botón del filtro
       for (const r of recs) for (const p of r.cells[i].v.split('\n')) w = Math.max(w, p.length + 3);
-      if (c.type === 'time' && recs.some((r) => r.cells[i].s === 'dtz')) w = Math.max(w, 25);
+      if (c.type === 'time' && recs.some((r) => /^dt/.test(r.cells[i].s))) w = Math.max(w, 29);
       return { ...c, width: Math.min(w, Math.max(c.width * 1.6, c.title.length + 5)) };
     });
   }
 
-  /** items: [{ file, info, name }] · opts: { cols, color } → { blob, sheets } */
-  async function convert(perfilId, items, opts, onProgress) {
-    const perfil = PERFILES[perfilId], used = new Set(), sheets = [];
+  /** items: [{ file, info, name, type, cols, color }], cada uno con su plantilla → { blob, sheets } */
+  async function convert(items, onProgress) {
+    const used = new Set(), sheets = [], themes = [];
     const total = items.reduce((a, it) => a + it.file.size, 0);
     let done = 0;
     for (const it of items) {
-      const cols = fitWidths(resolve(opts.cols, it.info.headers), it.info.sample, perfil);
+      const perfil = PERFILES[it.type];
+      let theme = themes.findIndex((t) => t.color === it.color && t.wrap === perfil.wrap);
+      if (theme < 0) theme = themes.push({ color: it.color, wrap: perfil.wrap }) - 1;
+      const cols = fitWidths(layout(it.cols, it.info.headers), it.info.sample, perfil);
       if (!cols.length) throw new Error(`«${it.file.name}» no tiene ninguna de las columnas elegidas.`);
-      let sh = new Sheet(sheetName(it.name, used), cols, perfil);
+      let sh = new Sheet(sheetName(it.name, used), cols, perfil, theme);
       sheets.push(sh);
       await eachRecord(it.file, it.info, (get, all) => {
-        if (sh.n > MAX_ROWS) { sh.flush(); sh = new Sheet(sheetName(it.name, used), cols, perfil); sheets.push(sh); }
+        if (sh.n > MAX_ROWS) { sh.flush(); sh = new Sheet(sheetName(it.name, used), cols, perfil, theme); sheets.push(sh); }
         sh.add(record({ get, all }, cols, perfil));
       }, (p) => onProgress?.((done + p * it.file.size) / total * 0.7));
       done += it.file.size;
@@ -408,7 +454,7 @@
       ['_rels/.rels', `${X}<Relationships xmlns="${P}/relationships"><Relationship Id="rId1" Type="${R}/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
       ['xl/workbook.xml', `${X}<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="${R}"><bookViews><workbookView activeTab="0"/></bookViews><sheets>${sheets.map((s, i) => `<sheet name="${esc(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets><definedNames>${sheets.map((s, i) => `<definedName name="_xlnm._FilterDatabase" localSheetId="${i}" hidden="1">'${esc(s.name.replace(/'/g, "''"))}'!$A$1:$${s.letters.at(-1)}$${s.n}</definedName>`).join('')}${sheets.map((s, i) => `<definedName name="_xlnm.Print_Titles" localSheetId="${i}">'${esc(s.name.replace(/'/g, "''"))}'!$1:$1</definedName>`).join('')}</definedNames></workbook>`],
       ['xl/_rels/workbook.xml.rels', `${X}<Relationships xmlns="${P}/relationships">${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="${R}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rId${sheets.length + 1}" Type="${R}/styles" Target="styles.xml"/></Relationships>`],
-      ['xl/styles.xml', stylesXml(opts.color, perfil.wrap)],
+      ['xl/styles.xml', stylesXml(themes)],
       ...sheets.map((s, i) => [`xl/worksheets/sheet${i + 1}.xml`, s.blob(i === 0)]),
     ];
     const blob = await makeZip(entries, { extendedTimestamp: false }, `${M}.sheet`, (p) => onProgress?.(0.7 + p * 0.3));
@@ -429,5 +475,5 @@
     return w.close();
   }
 
-  globalThis.Motor = { analyze, convert, resolve, record, makeZip, norm, inkFor, sheetName, CsvParser, kvObject, temporal };
+  globalThis.Motor = { analyze, identify, convert, resolve, layout, record, makeZip, norm, inkFor, sheetName, CsvParser, kvObject, temporal };
 })();
